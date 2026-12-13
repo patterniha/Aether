@@ -647,6 +647,16 @@ fn build_config_in(
         }
     }
 
+    let tactics = tactics()?;
+    if tactics != Tactics::Auto {
+        // Any spelling of the key goes: psiphon reads the keys of its config regardless of case.
+        map.retain(|key, _| !key.eq_ignore_ascii_case("DisableTactics"));
+        map.insert(
+            "DisableTactics".into(),
+            serde_json::Value::from(tactics == Tactics::Off),
+        );
+    }
+
     map.insert(
         "DataRootDirectory".into(),
         serde_json::Value::from(state.to_string_lossy().to_string()),
@@ -725,7 +735,10 @@ fn build_config_in(
 
     log::info!(
         "[*] psiphon shape: {chosen:?}{}",
-        proxy_note(through_proxy, &map)
+        match tactics {
+            Tactics::Auto => proxy_note(through_proxy, &map).to_string(),
+            set => tactics_note(through_proxy, set == Tactics::Off),
+        }
     );
 
     serde_json::to_string(&serde_json::Value::Object(map))
@@ -746,6 +759,39 @@ fn proxy_note(
             ", dialled through a proxy so only tcp protocols are offered; its tactics are on, as the psiphon config asks"
         }
     }
+}
+
+/// What --psiphon-tactics asks of psiphon's tactics: auto (-1, or unset) leaves them to the shape,
+/// the proxy and the psiphon config; off (0) and on (1) win over all three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tactics {
+    Auto,
+    Off,
+    On,
+}
+
+fn tactics() -> Result<Tactics> {
+    match crate::settings::var("AETHER_PSIPHON_TACTICS")
+        .unwrap_or_default()
+        .trim()
+    {
+        "" | "-1" => Ok(Tactics::Auto),
+        "0" => Ok(Tactics::Off),
+        "1" => Ok(Tactics::On),
+        other => Err(crate::cli::CliError::BadPsiphonTactics(other.to_string()).into()),
+    }
+}
+
+fn tactics_note(through_proxy: bool, off: bool) -> String {
+    format!(
+        "{}; its tactics are {}, as --psiphon-tactics asks",
+        if through_proxy {
+            ", dialled through a proxy so only tcp protocols are offered"
+        } else {
+            ""
+        },
+        if off { "off" } else { "on" }
+    )
 }
 
 #[derive(Deserialize)]
@@ -1273,6 +1319,7 @@ mod tests {
             "AETHER_PSIPHON_DIR",
             "AETHER_PSIPHON_INTERFACE",
             "AETHER_PSIPHON_MODE",
+            "AETHER_PSIPHON_TACTICS",
             "AETHER_PSIPHON_CDN_IPS",
             "AETHER_PSIPHON_CDN_SNI",
             "AETHER_PSIPHON_CDN_SETS",

@@ -29,6 +29,8 @@ pub enum CliError {
     UnknownRegistration(String),
     #[error("--tor-reverse and --psiphon-reverse both want to carry the registration; pick one")]
     TwoRegistrationCarriers,
+    #[error("--psiphon-tactics takes -1, 0 or 1, not '{0}'")]
+    BadPsiphonTactics(String),
 }
 
 const USAGE: &str = "\
@@ -335,6 +337,10 @@ Tor:
   --psiphon-mode <shape>   auto (default, let psiphon pick), cdn (only fronted
                            meek through a cdn, for networks that block the rest)
                            or direct (no fronting)
+  --psiphon-tactics <n>    -1 (default) leaves psiphon's tactics as the rest
+                           sets them: off behind a proxy and with cdn or
+                           direct, on otherwise. 0 turns them off and 1 on,
+                           whatever else is set, --psiphon-config included
   --psiphon-config <path>  a psiphon json config of your own, laid over the
                            built-in one. only needed to use different
                            credentials or server list settings
@@ -483,6 +489,7 @@ Environment variables:
                                    --psiphon-only
   AETHER_PSIPHON_CONFIG            --psiphon-config
   AETHER_PSIPHON_MODE              --psiphon-mode
+  AETHER_PSIPHON_TACTICS           --psiphon-tactics
   AETHER_PSIPHON_CDN_IPS           --psiphon-cdn-ips
   AETHER_PSIPHON_CDN_SNI           --psiphon-cdn-sni
   AETHER_PSIPHON_CDN_SETS          --psiphon-cdn-sets
@@ -679,6 +686,7 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
             "--psiphon-http" => set("AETHER_PSIPHON_HTTP", next_value!()),
             "--psiphon-region" => set("AETHER_PSIPHON_REGION", next_value!()),
             "--psiphon-mode" => set("AETHER_PSIPHON_MODE", next_value!()),
+            "--psiphon-tactics" => set("AETHER_PSIPHON_TACTICS", next_value!()),
             "--psiphon-cdn-ips" => set("AETHER_PSIPHON_CDN_IPS", next_value!()),
             "--psiphon-cdn-sni" => set("AETHER_PSIPHON_CDN_SNI", next_value!()),
             "--psiphon-cdn-sets" => set("AETHER_PSIPHON_CDN_SETS", next_value!()),
