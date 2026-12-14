@@ -754,7 +754,7 @@ fn split_endpoint(endpoint: &str) -> Result<(String, u16)> {
     Ok((host.to_string(), port))
 }
 
-fn percent_encode(value: &str) -> String {
+pub(crate) fn percent_encode(value: &str) -> String {
     value
         .bytes()
         .map(|byte| match byte {

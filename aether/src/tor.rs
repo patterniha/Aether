@@ -404,7 +404,7 @@ mod with_tor {
         let proxy = match through {
             Some(tunnel) => {
                 Some(
-                    format!("socks5://{tunnel}")
+                    crate::socks::own_url(tunnel)
                         .parse()
                         .map_err(|e| TorError::Tunnel {
                             tunnel,
@@ -829,7 +829,7 @@ mod with_tor {
     fn announce_exit(proxy: SocketAddr, what: &'static str) {
         let proxy = crate::socks::dialable(proxy);
         tokio::spawn(async move {
-            crate::exitloc::report_through_socks(proxy, what).await;
+            crate::exitloc::report_through_own(proxy, what).await;
         });
     }
 

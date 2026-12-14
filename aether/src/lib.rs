@@ -119,6 +119,7 @@ pub async fn run_with(args: Vec<String>) -> Result<()> {
         return register_identities(wanted, &base_config).await;
     }
 
+    crate::socks::load_auth()?;
     let listen: SocketAddr = match crate::settings::var("AETHER_SOCKS") {
         Ok(value) if !value.trim().is_empty() => value
             .trim()

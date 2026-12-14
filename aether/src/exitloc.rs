@@ -178,9 +178,18 @@ pub async fn report(stack: &StackHandle, what: &str) -> Option<Exit> {
 }
 
 pub async fn report_through_socks(proxy: SocketAddr, what: &str) -> Option<Exit> {
+    report_through(format!("socks5h://{proxy}"), what).await
+}
+
+/// [`report_through_socks`] for a listener aether serves, with the credentials it asks for.
+pub async fn report_through_own(proxy: SocketAddr, what: &str) -> Option<Exit> {
+    report_through(crate::socks::own_url_h(proxy), what).await
+}
+
+async fn report_through(proxy: String, what: &str) -> Option<Exit> {
     let client = reqwest::Client::builder()
         .timeout(LOOKUP_TIMEOUT)
-        .proxy(reqwest::Proxy::all(format!("socks5h://{proxy}")).ok()?)
+        .proxy(reqwest::Proxy::all(proxy).ok()?)
         .build()
         .ok()?;
 

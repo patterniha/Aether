@@ -55,6 +55,10 @@ flag beats a variable.
 
 Connection:
   --bind <addr>            local SOCKS5 listen address (default 127.0.0.1:1819)
+  --socks-auth <user:pass> require this username and password (RFC 1929) on
+                           every socks5 listener: --bind, --psiphon-bind and
+                           --tor-bind. Off by default. The environment
+                           variable keeps it out of the process list
   --http-proxy <addr>      also expose an HTTP CONNECT proxy on this address
                            (off by default, e.g. 127.0.0.1:1820)
   --upstream <url>         dial out through a proxy already running here, e.g.
@@ -468,6 +472,7 @@ Environment variables:
   of their own.
 
   AETHER_SOCKS                     --bind
+  AETHER_SOCKS_AUTH                --socks-auth
   AETHER_HTTP_PROXY                --http-proxy
   AETHER_UPSTREAM                  --upstream
   AETHER_MARK                      --mark
@@ -662,6 +667,7 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
             }
 
             "--bind" => set("AETHER_SOCKS", next_value!()),
+            "--socks-auth" => set("AETHER_SOCKS_AUTH", next_value!()),
             "--http-proxy" => set("AETHER_HTTP_PROXY", next_value!()),
             "--upstream" => set("AETHER_UPSTREAM", next_value!()),
             "--tor" => set("AETHER_TOR", "chain"),

@@ -625,7 +625,7 @@ async fn open_carrier(cfg: &TunnelConfig) -> Result<Carrier> {
     });
     tasks.push(socks_task.abort_handle());
     Ok(Carrier {
-        url: format!("socks5://{outer_addr}"),
+        url: crate::socks::own_url(outer_addr),
         tunnel,
         _ctrl: ctrl_tx,
         _tasks: tasks,

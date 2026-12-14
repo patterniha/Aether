@@ -453,7 +453,7 @@ fn http_client(through: Option<std::net::SocketAddr>) -> Result<reqwest::Client>
     match through {
         Some(proxy) => {
             log::info!("[*] fetching bridges through the tunnel on {proxy}");
-            let socks = reqwest::Proxy::all(format!("socks5h://{proxy}")).map_err(|error| {
+            let socks = reqwest::Proxy::all(crate::socks::own_url_h(proxy)).map_err(|error| {
                 BridgeError::Proxy {
                     proxy: proxy.to_string(),
                     error,

@@ -1158,7 +1158,7 @@ pub async fn run_chain(through: SocketAddr, state: PathBuf) -> Result<()> {
         &state,
         BEHIND_HELD,
         http.as_ref().map(|_| BEHIND_HELD),
-        Some(format!("socks5://{through}")),
+        Some(crate::socks::own_url(through)),
         Placement::BehindHeld,
     )
     .await?;
@@ -1212,8 +1212,10 @@ async fn relay_to(
     let behind_socks = running.socks;
     let http_connector = connector.clone();
     let socks_relay = async move {
-        if routed {
-            crate::socks::serve_connector(socks_listener, "psiphon socks5", true, count, connector)
+        // With credentials the listener checks them itself: passed through byte for byte, the
+        // greeting would reach psiphon's own listener, which takes everyone.
+        if routed || crate::socks::auth().is_some() {
+            crate::socks::serve_connector(socks_listener, "psiphon socks5", routed, count, connector)
                 .await
         } else {
             crate::socks::forward(socks_listener, "psiphon socks5", behind_socks, count).await
