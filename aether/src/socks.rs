@@ -126,13 +126,26 @@ pub(crate) fn auth() -> Option<&'static Credentials> {
 
 /// The socks5 URL aether dials one of its own listeners on, with the credentials they require.
 pub(crate) fn own_url(address: SocketAddr) -> String {
-    match auth() {
+    own_url_as("socks5", address)
+}
+
+/// [`own_url`] with names resolved by the listener (socks5h), for clients that resolve otherwise.
+pub(crate) fn own_url_h(address: SocketAddr) -> String {
+    own_url_as("socks5h", address)
+}
+
+fn own_url_as(scheme: &str, address: SocketAddr) -> String {
+    url_with(scheme, address, auth())
+}
+
+fn url_with(scheme: &str, address: SocketAddr, auth: Option<&Credentials>) -> String {
+    match auth {
         Some((user, pass)) => format!(
-            "socks5://{}:{}@{address}",
+            "{scheme}://{}:{}@{address}",
             crate::upstream::percent_encode(&String::from_utf8_lossy(user)),
             crate::upstream::percent_encode(&String::from_utf8_lossy(pass)),
         ),
-        None => format!("socks5://{address}"),
+        None => format!("{scheme}://{address}"),
     }
 }
 
@@ -2111,6 +2124,19 @@ mod auth_tests {
         let open = server_on_loopback(None).await;
         assert!(answers_with(open, wait, Some(&creds())).await);
         assert!(answers_with(open, wait, None).await);
+    }
+
+    #[test]
+    fn aether_dials_its_own_listeners_with_the_credentials_encoded() {
+        let at: SocketAddr = "127.0.0.1:1819".parse().unwrap();
+        assert_eq!(url_with("socks5", at, None), "socks5://127.0.0.1:1819");
+        let odd = (b"u@x".to_vec(), b"p:w/d".to_vec());
+        let url = url_with("socks5h", at, Some(&odd));
+        assert_eq!(url, "socks5h://u%40x:p%3Aw%2Fd@127.0.0.1:1819");
+        let plain = url.replacen("socks5h", "socks5", 1);
+        let parsed = crate::upstream::Upstream::parse(&plain).unwrap();
+        assert_eq!(parsed.user.as_deref(), Some("u@x"));
+        assert_eq!(parsed.password.as_deref(), Some("p:w/d"));
     }
 
     #[test]

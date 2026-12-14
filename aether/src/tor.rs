@@ -829,7 +829,7 @@ mod with_tor {
     fn announce_exit(proxy: SocketAddr, what: &'static str) {
         let proxy = crate::socks::dialable(proxy);
         tokio::spawn(async move {
-            crate::exitloc::report_through_socks(proxy, what).await;
+            crate::exitloc::report_through_own(proxy, what).await;
         });
     }
 

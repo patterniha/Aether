@@ -70,7 +70,13 @@ pub(crate) async fn until_core_end(
 }
 
 pub(crate) fn carrier_upstream(name: &str, socks: SocketAddr) -> Result<String> {
-    let setting = format!("socks5://{socks}");
+    // Tor's listener is one aether serves, and asks for the credentials of --socks-auth; psiphon's
+    // is psiphon's own, which asks for none.
+    let setting = if name == "tor" {
+        crate::socks::own_url(socks)
+    } else {
+        format!("socks5://{socks}")
+    };
     upstream::Upstream::parse(&setting).map_err(|e| {
         AetherError::from(CarrierError::Undialable {
             name: name.to_string(),
