@@ -171,7 +171,7 @@ MASQUE transport:
                            Cloudflare node this line reaches (from Iran, DE
                            does). --exit-loc defaults to the region. It moves
                            the outer hop of --gool and --mim too, so their
-                           exit follows. Not with --h2 or -6
+                           exit follows. Not with --h2
   --opener <what>          what goes ahead of every HTTP/3 handshake. Some
                            networks, Iran's among them, cut a UDP flow they do
                            not recognise after a dozen packets, and let one

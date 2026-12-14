@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -113,10 +113,6 @@ pub enum HandoffError {
     ProxyWithUpstream,
     #[error("--handshake-via with a region starts psiphon there: {0}")]
     NoPsiphon(String),
-    #[error("--handshake-via needs an IPv4 gateway, and {0} is IPv6")]
-    Ipv6Peer(SocketAddr),
-    #[error("--handshake-via needs IPv4 gateways, so it does not work with -6")]
-    Ipv6Only,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,10 +157,6 @@ pub(crate) fn enabled_for_hop(outer_hop: bool) -> bool {
     outer_hop && via().is_some()
 }
 
-pub(crate) fn takes(peer: &SocketAddr) -> bool {
-    peer.is_ipv4() || via().is_none()
-}
-
 pub(crate) fn startup_budget(default: Duration) -> Duration {
     let helper = match via() {
         Some(Via::Region(_)) => crate::psiphon::ready_timeout(),
@@ -196,18 +188,6 @@ pub(crate) fn check_setting() -> Result<()> {
         }
         _ => {}
     }
-    let named = crate::settings::var("AETHER_PEER")
-        .ok()
-        .and_then(|peer| peer.trim().parse::<SocketAddr>().ok());
-    let outer = crate::modes::endpoints::mim_endpoints_from_env()?.outer;
-    if let Some(peer) = named.into_iter().chain(outer).find(SocketAddr::is_ipv6) {
-        return Err(HandoffError::Ipv6Peer(peer).into());
-    }
-    let ip = crate::settings::var("AETHER_IP").unwrap_or_default();
-    if crate::prober::IpScan::parse(&ip) == crate::prober::IpScan::V6 {
-        return Err(HandoffError::Ipv6Only.into());
-    }
-    crate::settings::set("AETHER_IP", "v4");
     if crate::settings::var("AETHER_MASQUE_HTTP2").is_err() {
         crate::settings::set("AETHER_MASQUE_HTTP2", "0");
     }
@@ -394,6 +374,108 @@ fn parse_ipv4_udp(pkt: &[u8]) -> Option<(Ipv4Addr, u16, Ipv4Addr, u16, &[u8])> {
     ))
 }
 
+fn build_ipv6_udp(
+    src_ip: Ipv6Addr,
+    src_port: u16,
+    dst_ip: Ipv6Addr,
+    dst_port: u16,
+    payload: &[u8],
+) -> Vec<u8> {
+    let udp_len = (8 + payload.len()) as u16;
+    let mut pkt = vec![0u8; 40 + udp_len as usize];
+    pkt[0] = 0x60;
+    pkt[4..6].copy_from_slice(&udp_len.to_be_bytes());
+    pkt[6] = 17;
+    pkt[7] = 64;
+    pkt[8..24].copy_from_slice(&src_ip.octets());
+    pkt[24..40].copy_from_slice(&dst_ip.octets());
+
+    pkt[40..42].copy_from_slice(&src_port.to_be_bytes());
+    pkt[42..44].copy_from_slice(&dst_port.to_be_bytes());
+    pkt[44..46].copy_from_slice(&udp_len.to_be_bytes());
+    pkt[48..].copy_from_slice(payload);
+
+    let mut pseudo = Vec::with_capacity(40 + udp_len as usize);
+    pseudo.extend_from_slice(&src_ip.octets());
+    pseudo.extend_from_slice(&dst_ip.octets());
+    pseudo.extend_from_slice(&u32::from(udp_len).to_be_bytes());
+    pseudo.extend_from_slice(&[0, 0, 0, 17]);
+    pseudo.extend_from_slice(&pkt[40..]);
+    let mut ucsum = ip_checksum(&pseudo);
+    if ucsum == 0 {
+        ucsum = 0xffff;
+    }
+    pkt[46..48].copy_from_slice(&ucsum.to_be_bytes());
+    pkt
+}
+
+fn parse_ipv6_udp(pkt: &[u8]) -> Option<(Ipv6Addr, u16, Ipv6Addr, u16, &[u8])> {
+    if pkt.len() < 48 || (pkt[0] >> 4) != 6 || pkt[6] != 17 {
+        return None;
+    }
+    let src_ip = Ipv6Addr::from(<[u8; 16]>::try_from(&pkt[8..24]).ok()?);
+    let dst_ip = Ipv6Addr::from(<[u8; 16]>::try_from(&pkt[24..40]).ok()?);
+    let src_port = u16::from_be_bytes([pkt[40], pkt[41]]);
+    let dst_port = u16::from_be_bytes([pkt[42], pkt[43]]);
+    let udp_len = u16::from_be_bytes([pkt[44], pkt[45]]) as usize;
+    if udp_len < 8 || pkt.len() < 40 + udp_len {
+        return None;
+    }
+    Some((src_ip, src_port, dst_ip, dst_port, &pkt[48..40 + udp_len]))
+}
+
+/// The QUIC packets of the handshake inside the bootstrap tunnel, which carries IP packets: from this side's address
+/// in the tunnel, of the gateway's family, to the gateway.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BootstrapPath {
+    V4(SocketAddrV4, SocketAddrV4),
+    V6(SocketAddrV6, SocketAddrV6),
+}
+
+impl BootstrapPath {
+    fn local(&self) -> SocketAddr {
+        match *self {
+            BootstrapPath::V4(local, _) => SocketAddr::V4(local),
+            BootstrapPath::V6(local, _) => SocketAddr::V6(local),
+        }
+    }
+
+    fn wrap(&self, payload: &[u8]) -> Vec<u8> {
+        match *self {
+            BootstrapPath::V4(local, gateway) => build_ipv4_udp(
+                *local.ip(),
+                local.port(),
+                *gateway.ip(),
+                gateway.port(),
+                payload,
+            ),
+            BootstrapPath::V6(local, gateway) => build_ipv6_udp(
+                *local.ip(),
+                local.port(),
+                *gateway.ip(),
+                gateway.port(),
+                payload,
+            ),
+        }
+    }
+
+    fn reply<'a>(&self, pkt: &'a [u8]) -> Option<&'a [u8]> {
+        let (from_gateway, payload) = match *self {
+            BootstrapPath::V4(local, gateway) => {
+                let (src, sp, _, dp, payload) = parse_ipv4_udp(pkt)?;
+                let from = src == *gateway.ip() && sp == gateway.port() && dp == local.port();
+                (from, payload)
+            }
+            BootstrapPath::V6(local, gateway) => {
+                let (src, sp, _, dp, payload) = parse_ipv6_udp(pkt)?;
+                let from = src == *gateway.ip() && sp == gateway.port() && dp == local.port();
+                (from, payload)
+            }
+        };
+        from_gateway.then_some(payload)
+    }
+}
+
 fn build_padded_dns_probe(local_v4: Ipv4Addr, target_ip_len: usize) -> Vec<u8> {
     let mut dns = Vec::with_capacity(target_ip_len);
     let tx_id: u16 = rand::rng().random();
@@ -482,6 +564,7 @@ async fn open_carrier(cfg: &TunnelConfig) -> Result<Carrier> {
         ech_config_list: cfg.ech_config_list.clone(),
         noize: cfg.noize.clone(),
         local_ipv4: cfg.local_ipv4,
+        local_ipv6: cfg.local_ipv6,
         quiet: true,
         max_datagram: cfg.max_datagram,
         opener: cfg.opener,
@@ -829,9 +912,6 @@ pub(crate) async fn run(
     let Some(via) = via() else {
         return quic::run(cfg, internals, addr_tx, ready_tx).await;
     };
-    if cfg.peer.is_ipv6() {
-        return Err(HandoffError::Ipv6Peer(cfg.peer).into());
-    }
     if crate::upstream::configured().is_some_and(|u| u.kind == crate::upstream::Kind::Http) {
         return Err(AetherError::from(
             crate::upstream::UpstreamError::UdpNeedsSocks5,
@@ -865,18 +945,17 @@ async fn run_with_bootstrap(
     migrated: &mut bool,
 ) -> Result<()> {
     let peer = cfg.peer;
-    let peer_v4 = match peer.ip() {
-        IpAddr::V4(v4) => v4,
-        IpAddr::V6(_) => {
-            return Err(AetherError::Masque(
-                "handoff: the gateway must be IPv4".into(),
-            ));
-        }
-    };
-    let peer_port = peer.port();
     let quiet = cfg.quiet;
     let inner_port: u16 = 40_000 + (rand::rng().random::<u16>() % 20_000);
-    let logical_local = SocketAddr::V4(SocketAddrV4::new(cfg.local_ipv4, inner_port));
+    let path = match peer {
+        SocketAddr::V4(gateway) => {
+            BootstrapPath::V4(SocketAddrV4::new(cfg.local_ipv4, inner_port), gateway)
+        }
+        SocketAddr::V6(gateway) => {
+            BootstrapPath::V6(SocketAddrV6::new(cfg.local_ipv6, inner_port, 0, 0), gateway)
+        }
+    };
+    let logical_local = path.local();
 
     let mut config = tls::build_config(&TlsParams {
         cert_pem: &cfg.cert_pem,
@@ -919,13 +998,7 @@ async fn run_with_bootstrap(
     let hs_deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     while Instant::now() < hs_deadline && !connect_200 {
         while let Ok((w, _)) = conn.send(&mut tx_out_buf) {
-            let ip_pkt = build_ipv4_udp(
-                cfg.local_ipv4,
-                inner_port,
-                peer_v4,
-                peer_port,
-                &tx_out_buf[..w],
-            );
+            let ip_pkt = path.wrap(&tx_out_buf[..w]);
             if h2.outbound_tx.send(ip_pkt).await.is_err() {
                 h2.close_gracefully().await;
                 return Err(AetherError::Masque(
@@ -940,17 +1013,15 @@ async fn run_with_bootstrap(
             .min(Duration::from_millis(50));
         match tokio::time::timeout(wait, h2.inbound_rx.recv()).await {
             Ok(Some(ip_pkt)) => {
-                if let Some((src, sp, _, dp, payload)) = parse_ipv4_udp(&ip_pkt) {
-                    if src == peer_v4 && sp == peer_port && dp == inner_port {
-                        let mut p = payload.to_vec();
-                        let _ = conn.recv(
-                            &mut p,
-                            quiche::RecvInfo {
-                                from: peer,
-                                to: logical_local,
-                            },
-                        );
-                    }
+                if let Some(payload) = path.reply(&ip_pkt) {
+                    let mut p = payload.to_vec();
+                    let _ = conn.recv(
+                        &mut p,
+                        quiche::RecvInfo {
+                            from: peer,
+                            to: logical_local,
+                        },
+                    );
                 }
             }
             Ok(None) => {
@@ -1046,13 +1117,7 @@ async fn run_with_bootstrap(
         let mut settled = false;
         while Instant::now() < settle_deadline && !settled {
             while let Ok((w, _)) = conn.send(&mut tx_out_buf) {
-                let ip_pkt = build_ipv4_udp(
-                    cfg.local_ipv4,
-                    inner_port,
-                    peer_v4,
-                    peer_port,
-                    &tx_out_buf[..w],
-                );
+                let ip_pkt = path.wrap(&tx_out_buf[..w]);
                 if h2.outbound_tx.send(ip_pkt).await.is_err() {
                     break;
                 }
@@ -1063,17 +1128,15 @@ async fn run_with_bootstrap(
                 .min(Duration::from_millis(50));
             match tokio::time::timeout(wait, h2.inbound_rx.recv()).await {
                 Ok(Some(ip_pkt)) => {
-                    if let Some((src, sp, _, dp, payload)) = parse_ipv4_udp(&ip_pkt) {
-                        if src == peer_v4 && sp == peer_port && dp == inner_port {
-                            let mut p = payload.to_vec();
-                            let _ = conn.recv(
-                                &mut p,
-                                quiche::RecvInfo {
-                                    from: peer,
-                                    to: logical_local,
-                                },
-                            );
-                        }
+                    if let Some(payload) = path.reply(&ip_pkt) {
+                        let mut p = payload.to_vec();
+                        let _ = conn.recv(
+                            &mut p,
+                            quiche::RecvInfo {
+                                from: peer,
+                                to: logical_local,
+                            },
+                        );
                     }
                 }
                 Ok(None) => break,
@@ -1181,11 +1244,9 @@ async fn run_with_bootstrap(
                 h2_pkt = h2.inbound_rx.recv(), if h2_open => {
                     match h2_pkt {
                         Some(ip_pkt) => {
-                            if let Some((src, sp, _, dp, payload)) = parse_ipv4_udp(&ip_pkt) {
-                                if src == peer_v4 && sp == peer_port && dp == inner_port {
-                                    let mut p = payload.to_vec();
-                                    let _ = conn.recv(&mut p, quiche::RecvInfo { from: peer, to: logical_local });
-                                }
+                            if let Some(payload) = path.reply(&ip_pkt) {
+                                let mut p = payload.to_vec();
+                                let _ = conn.recv(&mut p, quiche::RecvInfo { from: peer, to: logical_local });
                             }
                         }
                         None => h2_open = false,

@@ -4,7 +4,8 @@ use std::time::Instant;
 
 use super::{
     count_tunnel_end, exit_policy_guard, masque_tunnel_mtu, noize_config, noize_profile,
-    parse_local_v4, scan_settings_from_env, team_endpoint, Listeners, TunnelError, TunnelExit,
+    parse_local_v4, parse_local_v6, scan_settings_from_env, team_endpoint, Listeners, TunnelError,
+    TunnelExit,
 };
 use crate::error::{AetherError, Result};
 use crate::modes::gool::run_gool_tunnel;
@@ -171,7 +172,7 @@ pub(crate) async fn run_masque(
             crate::sni::adopt(&cached.sni);
             crate::opener::adopt_named(&cached.opener);
         }
-        if let Some(assigned) = team_endpoint().filter(crate::handoff::takes) {
+        if let Some(assigned) = team_endpoint() {
             log::info!("[*] verifying the endpoint the organization assigned: {assigned}");
             if quick_verify_masque_peer(&identity, assigned, tls::session_ech(), noize_config())
                 .await
@@ -188,8 +189,7 @@ pub(crate) async fn run_masque(
 
     if forced.is_none() && quick_peer.is_none() {
         if let Some(cached) = lastconn::load(&lastconn_path) {
-            let mut ring = lastconn::usable_peers(&cached, masque_carrier());
-            ring.retain(crate::handoff::takes);
+            let ring = lastconn::usable_peers(&cached, masque_carrier());
             if !ring.is_empty() && want_quick_reconnect(&cached).await {
                 for peer in ring {
                     log::info!("[*] verifying cached gateway {peer} before reuse");
@@ -498,6 +498,7 @@ pub(crate) async fn establish_masque(
             ech_config_list: ech,
             noize,
             local_ipv4: parse_local_v4(&identity.ipv4),
+            local_ipv6: parse_local_v6(&identity.ipv6),
             quiet: false,
             max_datagram: datagram,
             opener: if outer {

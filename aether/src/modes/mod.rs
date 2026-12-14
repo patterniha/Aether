@@ -4,7 +4,7 @@ pub mod masque;
 pub mod mim;
 pub mod wireguard;
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use crate::error::{AetherError, Result};
 use crate::{aethernoize, exitloc, masque_h2, netstack, noize, prober, socks};
@@ -54,6 +54,14 @@ pub(crate) fn parse_local_v4(s: &str) -> Ipv4Addr {
         .unwrap_or(s)
         .parse()
         .unwrap_or(Ipv4Addr::UNSPECIFIED)
+}
+
+pub(crate) fn parse_local_v6(s: &str) -> Ipv6Addr {
+    s.split('/')
+        .next()
+        .unwrap_or(s)
+        .parse()
+        .unwrap_or(Ipv6Addr::UNSPECIFIED)
 }
 
 const TUNNEL_MTU: usize = 1280;

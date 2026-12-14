@@ -152,7 +152,7 @@ reach the Cloudflare node this line reaches, or the connection has nowhere to mo
 to: from Iran, which lands on FRA, `DE` does. `--exit-loc` defaults to the region,
 so a session that came out anywhere else is refused rather than used, and the next
 try starts another psiphon. The move needs HTTP/3, because TCP cannot change its
-address, and an IPv4 gateway, so it does not combine with `--h2` or `-6`. It
+address, so it does not combine with `--h2`. It
 applies to the outer hop of `--gool` and `--mim` as well, whose inner hop then
 leaves from the same country. When the tunnel psiphon would start through carries
 no data, psiphon starts straight from this line.

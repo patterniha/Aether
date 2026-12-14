@@ -169,6 +169,7 @@ pub async fn masque_http_ping(p: &MasquePingParams, timeout: Duration) -> Result
                 ech_config_list: p.ech_config_list.clone(),
                 noize: p.noize.clone(),
                 local_ipv4: p.local_ipv4,
+                local_ipv6: crate::modes::parse_local_v6(&p.local_ipv6_str),
                 quiet: true,
                 max_datagram: quic::MAX_DATAGRAM_SIZE,
                 opener: p.opener,
