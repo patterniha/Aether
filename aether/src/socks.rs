@@ -2035,7 +2035,7 @@ mod auth_tests {
     async fn a_wrong_password_is_refused() {
         let c = creds();
         let (outcome, written) = serve(&login(&c.0, b"s3cret:y"), Some(&c)).await;
-        assert!(matches!(outcome, Err(_)));
+        assert!(outcome.is_err());
         assert_eq!(written, [VER, METHOD_USERPASS, USERPASS_VER, 0x01]);
     }
 
