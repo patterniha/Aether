@@ -29,6 +29,16 @@ pub enum SocksError {
     BadGreeting,
     #[error("bad atyp")]
     BadAddressType,
+    #[error("the client offered no username and password, which this listener requires")]
+    AuthRequired,
+    #[error("bad username and password negotiation version")]
+    BadAuthVersion,
+    #[error("wrong username or password")]
+    AuthFailed,
+    #[error(
+        "--socks-auth takes user:password, each 1 to 255 bytes, so it cannot be used as given"
+    )]
+    BadAuthSetting,
     #[error("only connect and udp associate are carried on this listener")]
     NotCarried,
     #[error("{0} does not exist")]
@@ -77,6 +87,59 @@ pub(crate) const REP_OK: u8 = 0x00;
 const REP_GENERAL: u8 = 0x01;
 const REP_NOT_ALLOWED: u8 = 0x02;
 const REP_NOT_SUPPORTED: u8 = 0x07;
+const METHOD_NONE: u8 = 0x00;
+const METHOD_USERPASS: u8 = 0x02;
+const METHOD_REFUSED: u8 = 0xFF;
+const USERPASS_VER: u8 = 0x01;
+
+/// The username and password aether's socks5 listeners require (RFC 1929), from --socks-auth or
+/// AETHER_SOCKS_AUTH as user:password. With none, they take every client, as before.
+pub(crate) type Credentials = (Vec<u8>, Vec<u8>);
+
+static AUTH: std::sync::OnceLock<Option<Credentials>> = std::sync::OnceLock::new();
+
+/// Reads the setting once. A value that is set but unusable is an error at startup, never a
+/// listener that quietly takes everyone.
+pub(crate) fn load_auth() -> Result<()> {
+    let parsed = parse_auth(crate::settings::var("AETHER_SOCKS_AUTH").ok().as_deref())?;
+    let _ = AUTH.set(parsed);
+    Ok(())
+}
+
+fn parse_auth(value: Option<&str>) -> Result<Option<Credentials>> {
+    let Some(value) = value.filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let (user, pass) = value
+        .split_once(':')
+        .ok_or_else(|| AetherError::from(SocksError::BadAuthSetting))?;
+    let usable = |part: &str| (1..=255).contains(&part.len());
+    if !usable(user) || !usable(pass) {
+        return Err(AetherError::from(SocksError::BadAuthSetting));
+    }
+    Ok(Some((user.as_bytes().to_vec(), pass.as_bytes().to_vec())))
+}
+
+pub(crate) fn auth() -> Option<&'static Credentials> {
+    AUTH.get().and_then(Option::as_ref)
+}
+
+/// The socks5 URL aether dials one of its own listeners on, with the credentials they require.
+pub(crate) fn own_url(address: SocketAddr) -> String {
+    match auth() {
+        Some((user, pass)) => format!(
+            "socks5://{}:{}@{address}",
+            crate::upstream::percent_encode(&String::from_utf8_lossy(user)),
+            crate::upstream::percent_encode(&String::from_utf8_lossy(pass)),
+        ),
+        None => format!("socks5://{address}"),
+    }
+}
+
+/// Compares in time that does not depend on where the first difference is.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
 
 #[derive(Debug, Clone)]
 enum Target {
@@ -381,12 +444,37 @@ const QUEUED_WAIT: Duration = Duration::from_secs(60);
 /// nothing, so it does not count until it does; nor does a peer that sends back anything else, as
 /// a connection to itself echoes the greeting.
 pub(crate) async fn answers(address: SocketAddr, wait: Duration) -> bool {
+    answers_with(address, wait, auth()).await
+}
+
+/// [`answers`] with the credentials to offer: with some it offers both methods, so a listener
+/// that requires none, such as psiphon's own, still counts.
+async fn answers_with(address: SocketAddr, wait: Duration, auth: Option<&Credentials>) -> bool {
     let greeting = async {
         let mut sock = TcpStream::connect(address).await.ok()?;
-        sock.write_all(&[VER, 1, 0x00]).await.ok()?;
+        match auth {
+            None => sock.write_all(&[VER, 1, METHOD_NONE]).await.ok()?,
+            Some(_) => sock
+                .write_all(&[VER, 2, METHOD_NONE, METHOD_USERPASS])
+                .await
+                .ok()?,
+        }
         let mut reply = [0u8; 2];
         sock.read_exact(&mut reply).await.ok()?;
-        Some(reply == [VER, 0x00])
+        match (reply, auth) {
+            ([VER, METHOD_NONE], _) => Some(true),
+            ([VER, METHOD_USERPASS], Some((user, pass))) => {
+                let mut message = vec![USERPASS_VER, user.len() as u8];
+                message.extend_from_slice(user);
+                message.push(pass.len() as u8);
+                message.extend_from_slice(pass);
+                sock.write_all(&message).await.ok()?;
+                let mut status = [0u8; 2];
+                sock.read_exact(&mut status).await.ok()?;
+                Some(status == [USERPASS_VER, 0x00])
+            }
+            _ => Some(false),
+        }
     };
     matches!(tokio::time::timeout(wait, greeting).await, Ok(Some(true)))
 }
@@ -564,6 +652,13 @@ async fn read_request(sock: &mut TcpStream) -> Result<(u8, Target, u16)> {
 }
 
 async fn handshake(sock: &mut TcpStream) -> Result<()> {
+    handshake_with(sock, auth()).await
+}
+
+async fn handshake_with<S>(sock: &mut S, auth: Option<&Credentials>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let mut prefix = [0u8; 2];
     sock.read_exact(&mut prefix).await?;
     if prefix[0] != VER {
@@ -572,8 +667,35 @@ async fn handshake(sock: &mut TcpStream) -> Result<()> {
     let nmethods = prefix[1] as usize;
     let mut methods = vec![0u8; nmethods];
     sock.read_exact(&mut methods).await?;
-    sock.write_all(&[VER, 0x00]).await?;
-    Ok(())
+    let Some((user, pass)) = auth else {
+        sock.write_all(&[VER, METHOD_NONE]).await?;
+        return Ok(());
+    };
+    if !methods.contains(&METHOD_USERPASS) {
+        sock.write_all(&[VER, METHOD_REFUSED]).await?;
+        return Err(AetherError::from(SocksError::AuthRequired));
+    }
+    sock.write_all(&[VER, METHOD_USERPASS]).await?;
+    let mut head = [0u8; 2];
+    sock.read_exact(&mut head).await?;
+    if head[0] != USERPASS_VER {
+        return Err(AetherError::from(SocksError::BadAuthVersion));
+    }
+    let mut given_user = vec![0u8; head[1] as usize];
+    sock.read_exact(&mut given_user).await?;
+    let mut length = [0u8; 1];
+    sock.read_exact(&mut length).await?;
+    let mut given_pass = vec![0u8; length[0] as usize];
+    sock.read_exact(&mut given_pass).await?;
+    // Both compared, whatever the first says, so the time taken tells nothing.
+    let right = same(&given_user, user) & same(&given_pass, pass);
+    sock.write_all(&[USERPASS_VER, if right { 0x00 } else { 0x01 }])
+        .await?;
+    if right {
+        Ok(())
+    } else {
+        Err(AetherError::from(SocksError::AuthFailed))
+    }
 }
 
 async fn read_target(sock: &mut TcpStream, atyp: u8) -> Result<(Target, u16)> {
@@ -1864,6 +1986,140 @@ fn build_udp_reply(src: SocketAddr, data: &[u8]) -> Vec<u8> {
     pkt.extend_from_slice(&src.port().to_be_bytes());
     pkt.extend_from_slice(data);
     pkt
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+
+    fn creds() -> Credentials {
+        (b"nebula".to_vec(), b"s3cret:x".to_vec())
+    }
+
+    /// Runs the server side of the handshake against `client_bytes` and returns its result and
+    /// what it wrote back.
+    async fn serve(client_bytes: &[u8], auth: Option<&Credentials>) -> (Result<()>, Vec<u8>) {
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        client.write_all(client_bytes).await.unwrap();
+        let outcome = handshake_with(&mut server, auth).await;
+        drop(server);
+        let mut written = Vec::new();
+        client.read_to_end(&mut written).await.unwrap();
+        (outcome, written)
+    }
+
+    fn login(user: &[u8], pass: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![VER, 1, METHOD_USERPASS, USERPASS_VER, user.len() as u8];
+        bytes.extend_from_slice(user);
+        bytes.push(pass.len() as u8);
+        bytes.extend_from_slice(pass);
+        bytes
+    }
+
+    #[tokio::test]
+    async fn without_credentials_every_client_is_taken_as_before() {
+        let (outcome, written) = serve(&[VER, 1, METHOD_NONE], None).await;
+        assert!(outcome.is_ok());
+        assert_eq!(written, [VER, METHOD_NONE]);
+    }
+
+    #[tokio::test]
+    async fn the_right_username_and_password_are_taken() {
+        let c = creds();
+        let (outcome, written) = serve(&login(&c.0, &c.1), Some(&c)).await;
+        assert!(outcome.is_ok());
+        assert_eq!(written, [VER, METHOD_USERPASS, USERPASS_VER, 0x00]);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_is_refused() {
+        let c = creds();
+        let (outcome, written) = serve(&login(&c.0, b"s3cret:y"), Some(&c)).await;
+        assert!(matches!(outcome, Err(_)));
+        assert_eq!(written, [VER, METHOD_USERPASS, USERPASS_VER, 0x01]);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_username_is_refused() {
+        let c = creds();
+        let (outcome, _) = serve(&login(b"nebulb", &c.1), Some(&c)).await;
+        assert!(outcome.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_password_that_only_starts_right_is_refused() {
+        let c = creds();
+        let (outcome, _) = serve(&login(&c.0, b"s3cret"), Some(&c)).await;
+        assert!(outcome.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_client_that_offers_no_password_is_refused_when_one_is_required() {
+        let c = creds();
+        let (outcome, written) = serve(&[VER, 1, METHOD_NONE], Some(&c)).await;
+        assert!(outcome.is_err());
+        assert_eq!(written, [VER, METHOD_REFUSED]);
+    }
+
+    #[tokio::test]
+    async fn a_bad_negotiation_version_is_refused() {
+        let c = creds();
+        let mut bytes = login(&c.0, &c.1);
+        bytes[3] = 0x05;
+        let (outcome, _) = serve(&bytes, Some(&c)).await;
+        assert!(outcome.is_err());
+    }
+
+    #[test]
+    fn the_setting_is_user_colon_password() {
+        assert_eq!(parse_auth(None).unwrap(), None);
+        assert_eq!(parse_auth(Some("")).unwrap(), None);
+        assert_eq!(
+            parse_auth(Some("a:b:c")).unwrap(),
+            Some((b"a".to_vec(), b"b:c".to_vec()))
+        );
+        let long = format!("u:{}", "p".repeat(256));
+        for bad in ["nocolon", ":pass", "user:", long.as_str()] {
+            assert!(parse_auth(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    async fn server_on_loopback(auth: Option<Credentials>) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let auth = auth.clone();
+                tokio::spawn(async move {
+                    let _ = handshake_with(&mut sock, auth.as_ref()).await;
+                });
+            }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn the_probe_answers_with_the_credentials_it_is_given() {
+        let wait = Duration::from_secs(2);
+        let guarded = server_on_loopback(Some(creds())).await;
+        assert!(answers_with(guarded, wait, Some(&creds())).await);
+        assert!(!answers_with(guarded, wait, None).await);
+        let wrong = (b"nebula".to_vec(), b"nope".to_vec());
+        assert!(!answers_with(guarded, wait, Some(&wrong)).await);
+        // A listener that requires nothing, such as psiphon's own, still counts.
+        let open = server_on_loopback(None).await;
+        assert!(answers_with(open, wait, Some(&creds())).await);
+        assert!(answers_with(open, wait, None).await);
+    }
+
+    #[test]
+    fn same_compares_whole_values() {
+        assert!(same(b"abc", b"abc"));
+        assert!(!same(b"abc", b"abd"));
+        assert!(!same(b"abc", b"ab"));
+        assert!(same(b"", b""));
+    }
 }
 
 #[cfg(test)]

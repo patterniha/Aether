@@ -404,7 +404,7 @@ mod with_tor {
         let proxy = match through {
             Some(tunnel) => {
                 Some(
-                    format!("socks5://{tunnel}")
+                    crate::socks::own_url(tunnel)
                         .parse()
                         .map_err(|e| TorError::Tunnel {
                             tunnel,
