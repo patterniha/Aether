@@ -633,11 +633,16 @@ async fn open_carrier(cfg: &TunnelConfig) -> Result<Carrier> {
 }
 
 async fn open_region_helper(cfg: &TunnelConfig, region: &str) -> Result<Helper> {
-    let (psiphon_upstream, carrier) = match crate::upstream::configured() {
-        Some(existing) => (Some(existing.psiphon_url()), None),
-        None => match open_carrier(cfg).await {
-            Ok(carrier) => (Some(carrier.url.clone()), Some(carrier)),
-            Err(error) => {
+    // psiphon starts inside the carrier, which dials out as the tunnel does, through --upstream
+    // where one is set; only when the carrier fails does psiphon leave as this line does.
+    let (psiphon_upstream, carrier) = match open_carrier(cfg).await {
+        Ok(carrier) => (Some(carrier.url.clone()), Some(carrier)),
+        Err(error) => match crate::upstream::configured() {
+            Some(existing) => {
+                log::warn!("[-] {error}; psiphon starts through the upstream proxy instead");
+                (Some(existing.psiphon_url()), None)
+            }
+            None => {
                 log::warn!("[-] {error}; psiphon starts straight from this line instead");
                 (None, None)
             }
