@@ -305,10 +305,16 @@ fn restrict_windows_acl_handle(handle: *mut std::ffi::c_void) -> std::io::Result
         fn LocalFree(hmem: *mut c_void) -> *mut c_void;
     }
 
-    let sddl: Vec<u16> = "D:PAI(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
+    // OW is whoever owns the file. A file an elevated run saves belongs to the Administrators
+    // group, which the same user holds only for deny when not elevated: a later run without
+    // elevation could not read it. The user is named as well.
+    let sddl: Vec<u16> = format!(
+        "D:PAI(A;;FA;;;OW)(A;;FA;;;{})(A;;FA;;;SY)(A;;FA;;;BA)",
+        current_user_sid()?
+    )
+    .encode_utf16()
+    .chain(std::iter::once(0))
+    .collect();
 
     unsafe {
         let mut sd: *mut c_void = std::ptr::null_mut();
@@ -349,6 +355,76 @@ fn restrict_windows_acl_handle(handle: *mut std::ffi::c_void) -> std::io::Result
         };
 
         let _ = LocalFree(sd);
+        result
+    }
+}
+
+/// The SID of the user the process runs as, such as "S-1-5-21-...-1001": the same with elevation
+/// as without.
+#[cfg(windows)]
+fn current_user_sid() -> std::io::Result<String> {
+    use std::ffi::c_void;
+
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_USER: u32 = 1;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(
+            token: *mut c_void,
+            class: u32,
+            information: *mut c_void,
+            length: u32,
+            returned: *mut u32,
+        ) -> i32;
+        fn ConvertSidToStringSidW(sid: *mut c_void, string_sid: *mut *mut u16) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+
+    unsafe {
+        let mut token: *mut c_void = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+
+        let result = (|| -> std::io::Result<String> {
+            let mut length: u32 = 0;
+            GetTokenInformation(token, TOKEN_USER, std::ptr::null_mut(), 0, &mut length);
+            if length == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // TOKEN_USER starts with the pointer to the SID; u64 words keep it aligned.
+            let mut buffer = vec![0u64; (length as usize).div_ceil(8)];
+            if GetTokenInformation(
+                token,
+                TOKEN_USER,
+                buffer.as_mut_ptr().cast(),
+                length,
+                &mut length,
+            ) == 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            let sid = *buffer.as_ptr().cast::<*mut c_void>();
+
+            let mut text: *mut u16 = std::ptr::null_mut();
+            if ConvertSidToStringSidW(sid, &mut text) == 0 || text.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let count = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let string_sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, count));
+            let _ = LocalFree(text.cast());
+            Ok(string_sid)
+        })();
+
+        let _ = CloseHandle(token);
         result
     }
 }
