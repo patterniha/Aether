@@ -141,6 +141,10 @@ MASQUE-in-MASQUE endpoints:
                            left in the environment
 
 Scan mode:
+  over HTTP/3 without --team, every mode tries only these, port by port in this
+  order: 162.159.198.2, 162.159.199.1, 162.159.198.1 and 162.159.199.2 over
+  IPv4, 2606:4700:103::1 and 2606:4700:103::2 over IPv6, on ports 8095, 1701,
+  4500, 4443, 8443, 500 and 443
   --scan <mode>            turbo | balanced | thorough | verified | ironclad
   --turbo                  stop at the first candidate that answers
   --balanced               default: collect a few, keep the fastest

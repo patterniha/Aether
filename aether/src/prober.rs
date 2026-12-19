@@ -49,8 +49,8 @@ pub const MASQUE_SEEDS: &[&str] = &[
     "162.159.197.2",
 ];
 
-/// The addresses the IPv4 scan tries without a team, each on every MASQUE port: those of
-/// 162.159.198.0/24 and then those of 162.159.199.0/24 that completed a TCP handshake on port
+/// The addresses the IPv4 scan over HTTP/2 tries without a team, each on every MASQUE port: those
+/// of 162.159.198.0/24 and then those of 162.159.199.0/24 that completed a TCP handshake on port
 /// 443, 75 and 222 of their 256, each range fastest first as measured. With a team, the scan
 /// tries `MASQUE_SEEDS` and sweeps the ranges instead.
 pub const MASQUE_GATEWAYS_V4: &[&str] = &[
@@ -360,7 +360,19 @@ pub const MASQUE_VERIFIED_GATEWAYS: &[&str] = &[
     "162.159.199.1",
 ];
 
-const MASQUE_H3_SPARES: usize = 64;
+/// The gateways a scan over HTTP/3 tries without a team, and no others: these over IPv4 and
+/// `MASQUE_H3_GATEWAYS_V6` over IPv6, each on every port of `MASQUE_H3_PORTS`.
+pub const MASQUE_H3_GATEWAYS_V4: &[&str] = &[
+    "162.159.198.2",
+    "162.159.199.1",
+    "162.159.198.1",
+    "162.159.199.2",
+];
+
+pub const MASQUE_H3_GATEWAYS_V6: &[&str] = &["2606:4700:103::1", "2606:4700:103::2"];
+
+/// The ports of a scan over HTTP/3 without a team, in the order it tries them.
+pub const MASQUE_H3_PORTS: &[u16] = &[8095, 1701, 4500, 4443, 8443, 500, 443];
 
 const MASQUE_H3_ENOUGH: usize = 2;
 
@@ -426,11 +438,11 @@ pub const MASQUE_SEEDS_V6: &[&str] = &[
     "2606:4700:d0::a29f:c001",
 ];
 
-/// The IPv6 gateway the scan tries first without a team, on every MASQUE port: WARP's own, the
-/// one of `MASQUE_SEEDS_V6` in `MASQUE_WARP_CIDRS_V6`.
+/// The IPv6 gateway the scan over HTTP/2 tries first without a team, on every MASQUE port: WARP's
+/// own, the one of `MASQUE_SEEDS_V6` in `MASQUE_WARP_CIDRS_V6`.
 pub const MASQUE_GATEWAYS_V6: &[&str] = &["2606:4700:103::1"];
 
-/// The IPv6 range the scan samples without a team: regular WARP's MASQUE connects on
+/// The IPv6 range the scan over HTTP/2 samples without a team: regular WARP's MASQUE connects on
 /// 2606:4700:103::/48 and on no other range of `MASQUE_CIDRS_V6`. With a team, the scan tries
 /// `MASQUE_SEEDS_V6` and samples every range instead.
 pub const MASQUE_WARP_CIDRS_V6: &[&str] = &["2606:4700:103::/48"];
@@ -642,6 +654,8 @@ pub struct MasqueProbe {
     pub key_pem: Arc<[u8]>,
     pub ech_config_list: Option<Arc<[u8]>>,
     pub noize: NoizeConfig,
+    /// The ports a scan over HTTP/2, or with a team, tries; one over HTTP/3 without a team tries
+    /// `MASQUE_H3_PORTS` instead.
     pub ports: Vec<u16>,
     pub ip: IpScan,
     pub local_ipv4: Ipv4Addr,
@@ -679,12 +693,15 @@ pub async fn hunt_best_gateway_avoiding(
         }
     }
     let team = zero_trust_mode();
-    let mut candidates = build_candidates(&st, &probe.ports, effective_ip, team);
-    if !team && !crate::masque_h2::enabled() {
-        candidates = keep_h3_gateways(candidates);
+    let h3 = !team && !crate::masque_h2::enabled();
+    let ports: &[u16] = if h3 { MASQUE_H3_PORTS } else { &probe.ports };
+    let candidates = if h3 {
         st.target_successes = st.target_successes.min(MASQUE_H3_ENOUGH);
         st.quiet_after_first = st.quiet_after_first.min(MASQUE_H3_LAST_LOOK);
-    }
+        h3_candidates(effective_ip)
+    } else {
+        build_candidates(&st, ports, effective_ip, team)
+    };
     let candidates = leave_out(candidates, avoid);
     if !avoid.is_empty() {
         log::info!(
@@ -698,7 +715,7 @@ pub async fn hunt_best_gateway_avoiding(
         mode.label(),
         effective_ip.label(),
         candidates.len(),
-        probe.ports,
+        ports,
         st.concurrency,
         st.per_probe_timeout,
         st.overall_deadline,
@@ -932,58 +949,28 @@ async fn verify_one(
     }
 }
 
-fn verified_gateway(ip: &IpAddr) -> bool {
-    MASQUE_VERIFIED_GATEWAYS
+/// What a scan over HTTP/3 tries without a team: the gateways of `MASQUE_H3_GATEWAYS_V4` over
+/// IPv4 and those of `MASQUE_H3_GATEWAYS_V6` over IPv6, in their order, on the first port of
+/// `MASQUE_H3_PORTS`, then all of them on the next port, and so on.
+fn h3_candidates(ip: IpScan) -> Vec<(IpAddr, u16)> {
+    let mut gateways: Vec<&str> = Vec::new();
+    if ip.want_v4() {
+        gateways.extend(MASQUE_H3_GATEWAYS_V4);
+    }
+    if ip.want_v6() {
+        gateways.extend(MASQUE_H3_GATEWAYS_V6);
+    }
+    let gateways: Vec<IpAddr> = gateways
         .iter()
-        .any(|gateway| gateway.parse() == Ok(*ip))
-}
-
-fn keep_h3_gateways(candidates: Vec<(IpAddr, u16)>) -> Vec<(IpAddr, u16)> {
-    let (verified, others): (Vec<_>, Vec<_>) = candidates
-        .into_iter()
-        .partition(|(ip, _)| verified_gateway(ip));
-    let (ipv6, mut spares): (Vec<_>, Vec<_>) = others.into_iter().partition(|(ip, _)| ip.is_ipv6());
-    let mut kept = across_ports(verified);
-    kept.extend(ipv6);
-    let primary = kept.first().map(|(_, port)| *port);
-    spares.retain(|(_, port)| Some(*port) == primary);
-    let mut rng = rand::rng();
-    while spares.len() > MASQUE_H3_SPARES {
-        spares.swap_remove(rng.random_range(0..spares.len()));
-    }
-    kept.extend(spares);
-    kept
-}
-
-fn across_ports(candidates: Vec<(IpAddr, u16)>) -> Vec<(IpAddr, u16)> {
-    let mut gateways: Vec<IpAddr> = Vec::new();
-    let mut listed: Vec<u16> = Vec::new();
-    for (ip, port) in &candidates {
-        if !gateways.contains(ip) {
-            gateways.push(*ip);
-        }
-        if !listed.contains(port) {
-            listed.push(*port);
-        }
-    }
-    let half = listed.len().div_ceil(2);
-    let ports: Vec<u16> = (0..half)
-        .flat_map(|at| [listed.get(at), listed.get(at + half)])
-        .flatten()
-        .copied()
+        .filter_map(|gateway| gateway.parse().ok())
         .collect();
-
-    let mut spread: Vec<(IpAddr, u16)> = Vec::new();
-    let diagonal =
-        (0..candidates.len()).map(|at| (gateways[at % gateways.len()], ports[at % ports.len()]));
-    for candidate in diagonal.chain(candidates.iter().copied()) {
-        if !spread.contains(&candidate) {
-            spread.push(candidate);
-        }
-    }
-    spread
+    MASQUE_H3_PORTS
+        .iter()
+        .flat_map(|&port| gateways.iter().map(move |&gateway| (gateway, port)))
+        .collect()
 }
 
+/// What a scan over HTTP/2 tries, or one with a team.
 fn build_candidates(st: &Strategy, ports: &[u16], ip: IpScan, team: bool) -> Vec<(IpAddr, u16)> {
     let primary = ports.first().copied().unwrap_or(443);
     let mut out: Vec<(IpAddr, u16)> = Vec::new();
@@ -1252,7 +1239,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_team_the_ipv4_scan_tries_the_masque_gateways_alone_on_every_port() {
+    fn without_a_team_the_ipv4_scan_over_http2_tries_the_masque_gateways_alone_on_every_port() {
         // In every mode: the verified gateways on every port, then the others on the first port,
         // in their order, then each of them on the other ports, and no other IPv4 address.
         let verified: Vec<IpAddr> = MASQUE_VERIFIED_GATEWAYS
@@ -1301,7 +1288,38 @@ mod tests {
     }
 
     #[test]
-    fn without_a_team_the_ipv6_scan_tries_warps_range_alone() {
+    fn without_a_team_the_scan_over_http3_tries_its_own_gateways_and_ports_alone() {
+        // Each port in this order, and on it every gateway the IP version wants, in this order,
+        // the IPv4 ones before the IPv6 ones.
+        let ports = [8095u16, 1701, 4500, 4443, 8443, 500, 443];
+        let parsed = |listed: &[&str]| -> Vec<IpAddr> {
+            listed
+                .iter()
+                .map(|gateway| gateway.parse().expect("an address"))
+                .collect()
+        };
+        let v4 = parsed(&[
+            "162.159.198.2",
+            "162.159.199.1",
+            "162.159.198.1",
+            "162.159.199.2",
+        ]);
+        let v6 = parsed(&["2606:4700:103::1", "2606:4700:103::2"]);
+        let port_by_port = |gateways: &[IpAddr]| -> Vec<(IpAddr, u16)> {
+            ports
+                .iter()
+                .flat_map(|&port| gateways.iter().map(move |&gateway| (gateway, port)))
+                .collect()
+        };
+        assert_eq!(h3_candidates(IpScan::V4), port_by_port(&v4));
+        assert_eq!(h3_candidates(IpScan::V6), port_by_port(&v6));
+        let both = [v4, v6].concat();
+        assert_eq!(h3_candidates(IpScan::Both), port_by_port(&both));
+        assert_eq!(MASQUE_H3_PORTS, ports);
+    }
+
+    #[test]
+    fn without_a_team_the_ipv6_scan_over_http2_tries_warps_range_alone() {
         // 2606:4700:103::1 first and on every port, then addresses of 2606:4700:103::/48 alone,
         // on the first port.
         let (first, _) = MASQUE_PORTS.split_first().expect("a port");
@@ -1370,11 +1388,13 @@ mod tests {
 
     #[test]
     fn the_documented_masque_fallback_ports_are_all_covered() {
-        for port in [443u16, 500, 1701, 4443, 4500, 8443, 8095] {
-            assert!(
-                MASQUE_PORTS.contains(&port),
-                "documented fallback port {port} should be scanned"
-            );
+        for ports in [MASQUE_PORTS, MASQUE_H3_PORTS] {
+            for port in [443u16, 500, 1701, 4443, 4500, 8443, 8095] {
+                assert!(
+                    ports.contains(&port),
+                    "documented fallback port {port} should be scanned, {ports:?}"
+                );
+            }
         }
     }
 

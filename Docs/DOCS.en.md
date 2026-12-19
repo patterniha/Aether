@@ -181,7 +181,14 @@ some of them, so Aether does not ship a single fixed address. It sweeps the
 documented ranges, verifies candidates, and keeps the one that carries real
 traffic. A handshake alone is not enough: a candidate has to pass an end-to-end
 data check before the proxy starts serving. Without a team, the gateways measured
-to serve WARP go first, on every MASQUE port.
+to serve WARP go first over HTTP/2, on every MASQUE port, and over HTTP/3 the scan
+tries only the gateways and ports below, whatever the mode: each port in turn, in
+this order, on every gateway in this order, the IPv4 ones over IPv4 and the IPv6
+ones over IPv6.
+
+- IPv4: `162.159.198.2`, `162.159.199.1`, `162.159.198.1`, `162.159.199.2`
+- IPv6: `2606:4700:103::1`, `2606:4700:103::2`
+- Ports: 8095, 1701, 4500, 4443, 8443, 500, 443
 
 | Mode | Behaviour |
 | --- | --- |
