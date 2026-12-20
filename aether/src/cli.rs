@@ -258,16 +258,18 @@ TLS:
                            first group, and the first one of the other kind,
                            post-quantum or not)
   --disable-grease         leave out the GREASE values (RFC 8701) the cipher
-                           suites, extensions, groups, key shares and versions
-                           carry by default, as Chrome's do
-  --enable-grease-sigalgs  put a GREASE value first among the signature
-                           algorithms as well, as Chrome does (off by default)
+                           suites, extensions, groups, key shares, versions
+                           and signature algorithms carry by default, as
+                           Chrome's do
+  --enable-grease-sigalgs  no effect, kept for older command lines: the
+                           signature algorithms get their GREASE value with
+                           the rest of GREASE
   --tls-sigalgs <list>     signature algorithms, in order, by BoringSSL's names
                            separated by ':', e.g.
                            \"ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256\";
                            the server signs the handshake with one of them
-                           (default BoringSSL's: Chrome's eight, then
-                           rsa_pkcs1_sha1)
+                           (default BoringSSL's: ML-DSA-44, -65 and -87,
+                           Chrome's eight, then rsa_pkcs1_sha1)
   --tls-cert-compression <list>
                            certificate compression offered, in order, of zlib,
                            brotli and zstd, e.g. \"brotli\" as Chrome offers it;

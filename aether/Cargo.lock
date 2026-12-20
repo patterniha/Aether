@@ -208,6 +208,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "antidote"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "307f1158c6f649671b2c5b2939b7513de520500dfe92913a49d5d313e44a6ee7"
+
+[[package]]
 name = "anyhow"
 version = "1.0.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -429,20 +435,19 @@ dependencies = [
 
 [[package]]
 name = "bindgen"
-version = "0.72.1"
+version = "0.73.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895"
+checksum = "787ef8ef523575546b106a58213d6e6b06198a05c2f757258c68a74273670cfa"
 dependencies = [
  "bitflags 2.13.1",
  "cexpr",
  "clang-sys",
- "itertools 0.13.0",
  "proc-macro2",
  "quote",
  "regex",
  "rustc-hash",
- "shlex 1.3.0",
- "syn 2.0.119",
+ "shlex",
+ "syn 3.0.4",
 ]
 
 [[package]]
@@ -510,22 +515,21 @@ dependencies = [
 
 [[package]]
 name = "boring"
-version = "5.3.0"
+version = "5.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15483e6dd58f7de5b506198a8f33c2bd1e030beed2c2b5425be057f5e0e4a8ec"
+checksum = "7463da3a4fe514f29f0e1ec6475ae54840742580a6fa21a0fa59a16f8a118d24"
 dependencies = [
  "bitflags 2.13.1",
  "boring-sys",
  "foreign-types",
- "libc",
  "openssl-macros",
 ]
 
 [[package]]
 name = "boring-sys"
-version = "5.3.0"
+version = "5.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ebc865c335508b2eb7bdcfd35e644ce00ddf385a8feda9b5b9031d8b0b49c35"
+checksum = "2b7257387f6239f52b7eabeaf426e655f20a6e3def6e3825a55fbe2a1618e965"
 dependencies = [
  "bindgen",
  "cmake",
@@ -633,7 +637,7 @@ dependencies = [
  "find-msvc-tools",
  "jobserver",
  "libc",
- "shlex 2.0.1",
+ "shlex",
 ]
 
 [[package]]
@@ -1177,7 +1181,7 @@ checksum = "ba91f619216e76a5eb2515783f7ec2e271938b51aadac592f4930517f4626863"
 dependencies = [
  "heck",
  "indexmap 2.14.1",
- "itertools 0.15.0",
+ "itertools",
  "proc-macro-crate",
  "proc-macro2",
  "quote",
@@ -2390,15 +2394,6 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
 name = "itertools"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "413ee7dfc52ee1a4949ceeb7dbc8a33f2d6c088194d9f922fb8318faf1f01186"
-dependencies = [
- "either",
-]
-
-[[package]]
-name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
@@ -2594,6 +2589,21 @@ dependencies = [
  "cc",
  "pkg-config",
  "vcpkg",
+]
+
+[[package]]
+name = "linked-hash-map"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0717cef1bc8b636c6e1c1bbdefc09e6322da8a9321966e8928ef80d20f7f770f"
+
+[[package]]
+name = "linked_hash_set"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "984fb35d06508d1e69fc91050cceba9c0b748f983e6739fa2c7a9237154c52c8"
+dependencies = [
+ "linked-hash-map",
 ]
 
 [[package]]
@@ -4053,12 +4063,6 @@ dependencies = [
 
 [[package]]
 name = "shlex"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
-
-[[package]]
-name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
@@ -4491,12 +4495,14 @@ dependencies = [
 
 [[package]]
 name = "tokio-boring"
-version = "5.3.0"
+version = "5.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed262597ccbc7d443f02ee8d20eb845cea242bbea79e7481ba6218003214970"
+checksum = "d8ecdb4184ad889b0b3d9b0c1c017ddb7fa5bfaf984206ffa1a8441e504c1bbe"
 dependencies = [
+ "antidote",
  "boring",
  "boring-sys",
+ "linked_hash_set",
  "tokio",
 ]
 
@@ -4666,7 +4672,7 @@ dependencies = [
  "extend",
  "getrandom 0.4.3",
  "hex",
- "itertools 0.15.0",
+ "itertools",
  "libc",
  "paste",
  "rand 0.10.2",
@@ -4711,7 +4717,7 @@ dependencies = [
  "derive-deftly",
  "derive_more",
  "educe",
- "itertools 0.15.0",
+ "itertools",
  "paste",
  "rand 0.10.2",
  "smallvec",
@@ -4797,7 +4803,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3872a5bda49647ad4c4a822c58774995ad3acd02327f1cabe6cfc019d714535"
 dependencies = [
  "humantime",
- "itertools 0.15.0",
+ "itertools",
  "signature",
  "thiserror 2.0.20",
  "tor-llcrypto",
@@ -4821,7 +4827,7 @@ dependencies = [
  "educe",
  "futures",
  "humantime-serde",
- "itertools 0.15.0",
+ "itertools",
  "once_cell",
  "oneshot-fused-workaround",
  "pin-project",
@@ -4871,7 +4877,7 @@ dependencies = [
  "fs-mistrust",
  "futures",
  "humantime-serde",
- "itertools 0.15.0",
+ "itertools",
  "notify",
  "paste",
  "postage",
@@ -4934,7 +4940,7 @@ dependencies = [
  "http",
  "httparse",
  "httpdate",
- "itertools 0.15.0",
+ "itertools",
  "memchr",
  "thiserror 2.0.20",
  "tor-circmgr",
@@ -4988,7 +4994,7 @@ dependencies = [
  "hex",
  "humantime",
  "humantime-serde",
- "itertools 0.15.0",
+ "itertools",
  "memmap2",
  "oneshot-fused-workaround",
  "paste",
@@ -5071,7 +5077,7 @@ dependencies = [
  "futures",
  "humantime",
  "humantime-serde",
- "itertools 0.15.0",
+ "itertools",
  "num_enum",
  "oneshot-fused-workaround",
  "pin-project",
@@ -5112,7 +5118,7 @@ dependencies = [
  "digest 0.10.7",
  "hex",
  "humantime",
- "itertools 0.15.0",
+ "itertools",
  "paste",
  "rand 0.10.2",
  "safelog",
@@ -5170,7 +5176,7 @@ dependencies = [
  "glob-match",
  "humantime",
  "inventory",
- "itertools 0.15.0",
+ "itertools",
  "rand 0.10.2",
  "safelog",
  "serde",
@@ -5206,7 +5212,7 @@ dependencies = [
  "derive_builder_fork_arti",
  "derive_more",
  "hex",
- "itertools 0.15.0",
+ "itertools",
  "safelog",
  "serde",
  "serde_with",
@@ -5292,7 +5298,7 @@ dependencies = [
  "educe",
  "extend",
  "futures",
- "itertools 0.15.0",
+ "itertools",
  "paste",
  "pin-project",
  "serde",
@@ -5318,7 +5324,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86d6f7e1d842e6272e414e1f866dc688306b788d368df42e47c4995e040c679c"
 dependencies = [
  "derive-deftly",
- "itertools 0.15.0",
+ "itertools",
  "paste",
  "void",
 ]
@@ -5334,7 +5340,7 @@ dependencies = [
  "derive_more",
  "futures",
  "humantime",
- "itertools 0.15.0",
+ "itertools",
  "num_enum",
  "rand 0.10.2",
  "serde",
@@ -5373,7 +5379,7 @@ dependencies = [
  "humantime",
  "ipnet",
  "iprange",
- "itertools 0.15.0",
+ "itertools",
  "memchr",
  "paste",
  "phf",
@@ -5415,7 +5421,7 @@ dependencies = [
  "fs-mistrust",
  "fslock-guard",
  "futures",
- "itertools 0.15.0",
+ "itertools",
  "oneshot-fused-workaround",
  "paste",
  "sanitize-filename",
@@ -5458,7 +5464,7 @@ dependencies = [
  "futures-util",
  "hkdf",
  "hmac",
- "itertools 0.15.0",
+ "itertools",
  "nonany",
  "oneshot-fused-workaround",
  "pin-project",
@@ -5526,7 +5532,7 @@ dependencies = [
  "derive_builder_fork_arti",
  "fs-mistrust",
  "futures",
- "itertools 0.15.0",
+ "itertools",
  "oneshot-fused-workaround",
  "serde",
  "thiserror 2.0.20",
@@ -5609,7 +5615,7 @@ dependencies = [
  "educe",
  "futures",
  "humantime",
- "itertools 0.15.0",
+ "itertools",
  "oneshot-fused-workaround",
  "pin-project",
  "priority-queue",

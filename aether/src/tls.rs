@@ -28,15 +28,14 @@ extern "C" {
         out_retry_configs_len: *mut usize,
     );
 
-    // Calls of the BoringSSL of boring 5.3 that the boring crate does not wrap.
+    // Calls of the BoringSSL of boring 5.7 that the boring crate does not wrap, or did not
+    // before 5.7, as the first.
     fn SSL_CTX_set1_tls13_ciphers(
         ctx: *mut c_void,
         cipher_ids: *const u16,
         flags: *const u32,
         num_cipher_ids: usize,
     ) -> c_int;
-
-    fn SSL_CTX_set_grease_sigalgs_enabled(ctx: *mut c_void, enabled: c_int);
 
     fn SSL_set1_client_key_shares(
         ssl: *mut c_void,
@@ -192,15 +191,17 @@ pub struct Fingerprint {
     /// and the first one of the other kind, post-quantum or not.
     pub key_shares: Option<String>,
     /// GREASE values (RFC 8701) among the cipher suites, the extensions, the groups, the key
-    /// shares and the versions, as Chrome sends them; --disable-grease leaves them out.
+    /// shares, the versions and the signature algorithms, as Chrome sends them;
+    /// --disable-grease leaves them out.
     pub grease: bool,
-    /// --enable-grease-sigalgs: a GREASE value first among the signature algorithms as well, as
-    /// Chrome sends it, which BoringSSL turns on apart from the rest and leaves off by default.
+    /// --enable-grease-sigalgs, which changes nothing: BoringSSL (boring 5.4 on) puts GREASE
+    /// among the signature algorithms with the rest of it, as `grease` says. Kept so that
+    /// command lines with the option still start.
     pub grease_sigalgs: bool,
     /// --tls-sigalgs: the signature algorithms, in order, by the names BoringSSL gives them
     /// (ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256, mldsa65...), when given: those the
     /// ClientHello lists, and the only ones a server may sign the handshake with. Otherwise
-    /// BoringSSL's: Chrome's eight, then rsa_pkcs1_sha1.
+    /// BoringSSL's: ML-DSA-44, -65 and -87, Chrome's eight, then rsa_pkcs1_sha1.
     pub sigalgs: Option<String>,
     /// --tls-cert-compression: the certificate compression algorithms (RFC 8879) offered, in
     /// order, of zlib, brotli and zstd, when given; a certificate the server sends compressed
@@ -503,7 +504,7 @@ impl Fingerprint {
     /// Gives `builder` the fingerprint, offering `alpn`, in wire format: TLS 1.2 and 1.3, the
     /// groups, the extensions in a new order on each handshake unless that is off, signed
     /// certificate timestamps, OCSP and the session_ticket extension unless each is off, GREASE
-    /// unless it is off, GREASE among the signature algorithms when it is on, the TLS 1.2 suites,
+    /// (among the signature algorithms too) unless it is off, the TLS 1.2 suites,
     /// Chrome's unless the cipher list names others, the TLS 1.3 suites in their order when it is
     /// given, and the signature algorithms, the certificate compression and the trust anchors
     /// of the options that give them. TLS server-certificate verification disabled
@@ -519,12 +520,6 @@ impl Fingerprint {
             .set_max_proto_version(Some(SslVersion::TLS1_3))
             .map_err(tls)?;
         builder.set_grease_enabled(self.grease);
-        unsafe {
-            SSL_CTX_set_grease_sigalgs_enabled(
-                builder.as_ptr().cast(),
-                c_int::from(self.grease_sigalgs),
-            )
-        };
         builder.set_permute_extensions(self.permute_extensions);
         set_groups(builder, &self.groups)?;
         builder.set_alpn_protos(alpn).map_err(tls)?;
@@ -2355,8 +2350,8 @@ mod tests {
         let chrome = hello_of(&Fingerprint::default()).await;
         assert!(chrome.has_grease());
         assert!(chrome.has_grease_extension());
-        // Not among the signature algorithms, which take --enable-grease-sigalgs.
-        assert!(!chrome.has_grease_signature_algorithm());
+        // Among the signature algorithms as well, as Chrome's.
+        assert!(chrome.has_grease_signature_algorithm());
         assert_eq!(chrome.versions(), [0x0304, 0x0303]);
         assert_eq!(chrome.groups(), [0x0017, 0x001d, 0x0018]);
         assert_eq!(chrome.key_shares(), [0x0017]);
@@ -2389,8 +2384,8 @@ mod tests {
         assert!(!ungreased.has_grease_signature_algorithm());
         assert_eq!(ungreased.groups(), chrome.groups());
 
-        // --enable-grease-sigalgs puts a GREASE value first among the signature algorithms, as
-        // Chrome does, with the rest of GREASE or without it.
+        // --enable-grease-sigalgs changes nothing: GREASE among the signature algorithms comes
+        // with the rest of GREASE and goes with it.
         for grease in [true, false] {
             let sigalgs = hello_of(&Fingerprint {
                 grease,
@@ -2398,10 +2393,10 @@ mod tests {
                 ..Fingerprint::default()
             })
             .await;
-            assert!(sigalgs.has_grease_signature_algorithm(), "{grease}");
+            assert_eq!(sigalgs.has_grease_signature_algorithm(), grease, "{grease}");
             assert_eq!(
-                sigalgs.signature_algorithms()[1..],
-                chrome.signature_algorithms(),
+                sigalgs.signature_algorithms()[usize::from(grease)..],
+                chrome.signature_algorithms()[1..],
                 "{grease}"
             );
             assert_eq!(sigalgs.has_grease(), grease);
@@ -2588,7 +2583,8 @@ mod tests {
         assert!(hello.has_extension(5) && hello.has_extension(18) && hello.has_extension(35));
 
         // Chrome 120's: ALPS under the old codepoint, its eight signature algorithms without
-        // GREASE or ML-DSA, and neither trust anchors nor server padding.
+        // ML-DSA, after a GREASE value Chrome 120 did not send, which BoringSSL now sends with
+        // the rest of GREASE, and neither trust anchors nor server padding.
         let chrome_120 = Fingerprint {
             groups: "X25519:P-256:P-384".to_string(),
             sigalgs: Some(CHROME_120_SIGALGS.to_string()),
@@ -2598,8 +2594,9 @@ mod tests {
             ..Fingerprint::default()
         };
         let hello = hello_offering(&chrome_120, H2_HTTP1).await;
+        assert!(hello.has_grease_signature_algorithm());
         assert_eq!(
-            hello.signature_algorithms(),
+            hello.signature_algorithms()[1..],
             [0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601]
         );
         assert_eq!(hello.alps(0x4469), Some(vec![b"h2".to_vec()]));
